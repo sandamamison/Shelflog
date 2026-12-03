@@ -3,82 +3,86 @@
     <ion-header>
       <ion-toolbar>
         <ion-buttons slot="start">
-          <ion-back-button default-href="/tabs/home" />
+          <ion-back-button defaultHref="/tabs/home"></ion-back-button>
         </ion-buttons>
-        <ion-title>Détail de la review</ion-title>
+        <ion-title>Détail</ion-title>
+
+        <!-- Boutons Modifier / Supprimer (visibles uniquement par l'auteur) -->
+        <ion-buttons slot="end" v-if="review && user && review.authorId === user.uid">
+          <ion-button color="primary" @click="goToEdit">
+            <ion-icon slot="icon-only" :icon="createOutline"></ion-icon>
+          </ion-button>
+          <ion-button color="danger" @click="confirmDelete">
+            <ion-icon slot="icon-only" :icon="trash"></ion-icon>
+          </ion-button>
+        </ion-buttons>
       </ion-toolbar>
     </ion-header>
 
-    <ion-content :fullscreen="true">
-      <div v-if="loading" class="loading">
-        <ion-spinner />
-        <p>Chargement...</p>
-      </div>
-
-      <div v-else-if="!review" class="error">
-        <p>Review non trouvée</p>
-      </div>
-
-      <div v-else class="review-detail">
-        <!-- Media Type Badge -->
-        <div class="media-badge">
-          <ion-icon :icon="getMediaIcon(review.mediaType)" />
-          <span>{{ getMediaTypeLabel(review.mediaType) }}</span>
-        </div>
-
-        <!-- Title and Rating -->
-        <h1 class="review-title">{{ review.title }}</h1>
-        <div class="rating">
-          <ion-icon :icon="star" />
-          <span>{{ review.rating }}/5</span>
-        </div>
-
-        <!-- Author -->
-        <p class="author">Par {{ review.username }}</p>
-
-        <!-- Description -->
-        <div class="description">
-          <h3>Description</h3>
-          <p>{{ review.description }}</p>
-        </div>
-
-        <!-- Photos -->
-        <div class="photos" v-if="review.photoUrls && review.photoUrls.length > 0">
-          <h3>Photos</h3>
-          <div class="photos-grid">
-            <img
-              v-for="(photo, index) in review.photoUrls"
-              :key="index"
-              :src="photo"
-              alt="Review photo"
-              class="photo"
-            />
-          </div>
-        </div>
-
-        <!-- Actions -->
-        <div class="actions">
-          <button class="action-btn" @click="toggleLike">
-            <ion-icon :icon="isLiked ? heart : heartOutline" :color="isLiked ? 'danger' : 'medium'" />
-            <span>{{ review.likesCount }} J'aime</span>
-          </button>
-        </div>
-
-        <!-- Comments Section -->
-        <CommentSection
-          :review-id="review.id"
-          :comments="comments"
-          :current-user-id="currentUserId"
-          @add-comment="handleAddComment"
-          @delete-comment="handleDeleteComment"
+    <ion-content class="ion-padding" v-if="review">
+      <!-- Galerie photos -->
+      <div v-if="review.photoUrls && review.photoUrls.length > 0" class="photo-gallery">
+        <img
+          v-for="(url, index) in review.photoUrls"
+          :key="index"
+          :src="url"
+          alt="Review photo"
         />
+      </div>
+
+      <!-- Infos principales -->
+      <div class="review-header">
+        <ion-badge :color="getCategoryColor(review.mediaType)">
+          {{ formatMediaType(review.mediaType) }}
+        </ion-badge>
+        <h1>{{ review.title }}</h1>
+        <h2 v-if="review.creator">{{ review.creator }}</h2>
+
+        <div class="author-info">
+          <img
+            :src="review.authorAvatar || 'https://ionicframework.com/docs/img/demos/avatar.svg'"
+            class="avatar"
+            alt="avatar"
+          />
+          <span class="author-name">{{ review.authorName }}</span>
+          <span class="date">{{ formatDate(review.createdAt) }}</span>
+        </div>
+      </div>
+
+      <!-- Note et Statut -->
+      <div class="review-stats ion-margin-vertical">
+        <div class="stat-item">
+          <span class="label">Note</span>
+          <span class="value rating">{{ review.rating }} / 10</span>
+        </div>
+        <div class="stat-item">
+          <span class="label">Statut</span>
+          <span class="value">{{ formatStatus(review.status) }}</span>
+        </div>
+      </div>
+
+      <!-- Texte de la critique -->
+      <p class="review-text">{{ review.reviewText || 'Aucun texte fourni.' }}</p>
+
+      <!-- Section commentaires placeholder (Dev 2 s'en occupera) -->
+      <div class="comments-section">
+        <h3>Commentaires ({{ review.commentsCount || 0 }})</h3>
+        <p><i>La section commentaires sera branchée par Dev 2.</i></p>
+      </div>
+    </ion-content>
+
+    <!-- État de chargement -->
+    <ion-content class="ion-padding" v-else>
+      <div class="ion-text-center">
+        <ion-spinner></ion-spinner>
+        <p>Chargement de la review...</p>
       </div>
     </ion-content>
   </ion-page>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue';
+import { ref, onMounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
   IonPage,
@@ -88,236 +92,189 @@ import {
   IonContent,
   IonButtons,
   IonBackButton,
+  IonButton,
   IonIcon,
+  IonBadge,
   IonSpinner,
+  alertController,
 } from '@ionic/vue';
-import {
-  filmOutline,
-  gameControllerOutline,
-  musicalNotesOutline,
-  bookOutline,
-  star,
-  heart,
-  heartOutline,
-} from 'ionicons/icons';
-import CommentSection from '../components/CommentSection.vue';
-import { Review, Comment, socialService } from '../services/socialService';
+import { trash, createOutline } from 'ionicons/icons';
+import { doc, getDoc } from 'firebase/firestore';
+import { db } from '../services/firebaseConfig';
+import { deleteReview } from '../services/reviewService';
+import { useAuth } from '../composables/useAuth';
+import type { Review, MediaType } from '../types/models';
 
 const route = useRoute();
 const router = useRouter();
+const { user } = useAuth();
 
-const reviewId = computed(() => route.params.id as string);
-const currentUserId = ref<string>('');
 const review = ref<Review | null>(null);
-const comments = ref<Comment[]>([]);
-const loading = ref(true);
 
 onMounted(async () => {
-  // TODO: Récupérer l'ID utilisateur depuis Firebase Auth
-  // currentUserId.value = await getCurrentUserId();
+  const reviewId = route.params.id as string;
+  if (!reviewId) return;
 
-  // TODO: Charger la review depuis Firebase
-  // review.value = await reviewService.getReviewById(reviewId.value);
+  try {
+    const docRef = doc(db, 'reviews', reviewId);
+    const docSnap = await getDoc(docRef);
 
-  // TODO: Charger les commentaires depuis Firebase
-  // comments.value = await socialService.getComments(reviewId.value);
-
-  loading.value = false;
+    if (docSnap.exists()) {
+      review.value = { id: docSnap.id, ...docSnap.data() } as Review;
+    } else {
+      console.error('Review introuvable dans Firestore');
+    }
+  } catch (error) {
+    console.error('Erreur chargement review:', error);
+  }
 });
 
-const isLiked = computed(() => {
-  return currentUserId.value && review.value?.likedBy?.includes(currentUserId.value);
-});
-
-const getMediaIcon = (mediaType: string) => {
-  switch (mediaType) {
-    case 'movie': return filmOutline;
-    case 'game': return gameControllerOutline;
-    case 'music': return musicalNotesOutline;
-    case 'book': return bookOutline;
-    default: return filmOutline;
-  }
+const goToEdit = () => {
+  router.push(`/tabs/create?edit=${review.value?.id}`);
 };
 
-const getMediaTypeLabel = (mediaType: string) => {
-  switch (mediaType) {
-    case 'movie': return 'Film';
-    case 'game': return 'Jeu';
-    case 'music': return 'Musique';
-    case 'book': return 'Livre';
-    default: return 'Autre';
-  }
+const confirmDelete = async () => {
+  if (!review.value) return;
+
+  const alert = await alertController.create({
+    header: 'Supprimer la review',
+    message: 'Voulez-vous vraiment supprimer cette review ? Cette action est irréversible.',
+    buttons: [
+      { text: 'Annuler', role: 'cancel' },
+      {
+        text: 'Supprimer',
+        role: 'destructive',
+        handler: async () => {
+          try {
+            await deleteReview(review.value!.id);
+            router.replace('/tabs/home');
+          } catch (err) {
+            console.error('Erreur suppression:', err);
+          }
+        },
+      },
+    ],
+  });
+  await alert.present();
 };
 
-const toggleLike = async () => {
-  if (!review.value || !currentUserId.value) return;
-
-  // TODO: Implémenter avec socialService
-  if (isLiked.value) {
-    await socialService.unlikeReview(review.value.id, currentUserId.value);
-    review.value.likesCount--;
-    review.value.likedBy = review.value.likedBy?.filter(id => id !== currentUserId.value);
-  } else {
-    await socialService.likeReview(review.value.id, currentUserId.value);
-    review.value.likesCount++;
-    review.value.likedBy = [...(review.value.likedBy || []), currentUserId.value];
-  }
+// --- Helpers d'affichage ---
+const formatMediaType = (type: MediaType) => {
+  const map: Record<MediaType, string> = {
+    movie: 'Film',
+    game: 'Jeu',
+    music: 'Musique',
+    book: 'Livre',
+  };
+  return map[type] || type;
 };
 
-const handleAddComment = async (content: string) => {
-  if (!review.value || !currentUserId.value) return;
-
-  // TODO: Implémenter avec socialService
-  const comment = await socialService.addComment(
-    review.value.id,
-    currentUserId.value,
-    'Username', // TODO: Récupérer le username depuis Firebase
-    content
-  );
-  comments.value.push(comment);
-  if (review.value) {
-    review.value.commentsCount++;
-  }
+const getCategoryColor = (type: MediaType) => {
+  const map: Record<MediaType, string> = {
+    movie: 'danger',
+    game: 'success',
+    music: 'warning',
+    book: 'tertiary',
+  };
+  return map[type] || 'medium';
 };
 
-const handleDeleteComment = async (commentId: string) => {
-  // TODO: Implémenter avec socialService
-  await socialService.deleteComment(commentId);
-  comments.value = comments.value.filter(c => c.id !== commentId);
-  if (review.value) {
-    review.value.commentsCount--;
-  }
+const formatStatus = (status: string) => {
+  const map: Record<string, string> = {
+    completed: 'Terminé',
+    in_progress: 'En cours',
+    todo: 'À faire',
+    dropped: 'Abandonné',
+  };
+  return map[status] || status;
+};
+
+const formatDate = (timestamp: any) => {
+  if (!timestamp) return 'Date inconnue';
+  const date = timestamp.toDate ? timestamp.toDate() : new Date(timestamp);
+  return date.toLocaleDateString('fr-FR', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  });
 };
 </script>
 
 <style scoped>
-.loading {
+.photo-gallery {
+  display: flex;
+  gap: 0.5rem;
+  overflow-x: auto;
+  margin-bottom: 1rem;
+  padding-bottom: 0.5rem;
+}
+.photo-gallery img {
+  height: 200px;
+  border-radius: 8px;
+  object-fit: cover;
+}
+.review-header h1 {
+  margin: 0.5rem 0;
+  font-size: 1.5rem;
+  font-weight: bold;
+}
+.review-header h2 {
+  margin: 0;
+  font-size: 1.1rem;
+  color: var(--ion-color-medium);
+  font-weight: normal;
+}
+.author-info {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 1rem;
+  font-size: 0.9rem;
+}
+.author-info .avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+}
+.author-name {
+  font-weight: bold;
+}
+.date {
+  color: var(--ion-color-medium);
+  font-size: 0.8rem;
+}
+.review-stats {
+  display: flex;
+  gap: 1rem;
+  background: var(--ion-color-light);
+  padding: 1rem;
+  border-radius: 8px;
+}
+.stat-item {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 32px;
+  flex: 1;
+}
+.stat-item .label {
+  font-size: 0.8rem;
   color: var(--ion-color-medium);
+  text-transform: uppercase;
 }
-
-.error {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 32px;
-  color: var(--ion-color-medium);
+.stat-item .value {
+  font-weight: bold;
+  font-size: 1.1rem;
 }
-
-.review-detail {
-  padding: 16px;
-}
-
-.media-badge {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 16px;
-  background: var(--ion-color-light);
-  border-radius: 20px;
-  font-size: 14px;
-  font-weight: 600;
-  align-self: flex-start;
-  margin-bottom: 16px;
-}
-
-.media-badge ion-icon {
-  font-size: 20px;
-  color: var(--ion-color-primary);
-}
-
-.review-title {
-  margin: 0 0 8px 0;
-  font-size: 24px;
-  font-weight: 700;
-}
-
-.rating {
-  display: flex;
-  align-items: center;
-  gap: 4px;
+.stat-item .value.rating {
   color: var(--ion-color-warning);
-  font-weight: 600;
-  font-size: 18px;
-  margin-bottom: 8px;
+  font-size: 1.3rem;
 }
-
-.author {
-  color: var(--ion-color-medium);
-  margin-bottom: 24px;
-}
-
-.description {
-  margin-bottom: 24px;
-}
-
-.description h3 {
-  margin: 0 0 8px 0;
-  font-size: 18px;
-  font-weight: 600;
-}
-
-.description p {
-  margin: 0;
+.review-text {
   line-height: 1.6;
-  color: var(--ion-color-dark);
+  white-space: pre-wrap;
 }
-
-.photos {
-  margin-bottom: 24px;
-}
-
-.photos h3 {
-  margin: 0 0 12px 0;
-  font-size: 18px;
-  font-weight: 600;
-}
-
-.photos-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 12px;
-}
-
-.photo {
-  width: 100%;
-  height: 150px;
-  object-fit: cover;
-  border-radius: 12px;
-}
-
-.actions {
-  display: flex;
-  gap: 16px;
-  margin-bottom: 24px;
-  padding-bottom: 24px;
-  border-bottom: 1px solid var(--ion-color-light);
-}
-
-.action-btn {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 12px 24px;
-  background: var(--ion-color-light);
-  border: none;
-  border-radius: 24px;
-  color: var(--ion-color-medium);
-  font-size: 14px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 0.2s;
-}
-
-.action-btn:active {
-  background: var(--ion-color-light-shade);
-}
-
-.action-btn ion-icon {
-  font-size: 20px;
+.comments-section {
+  margin-top: 2rem;
+  border-top: 1px solid var(--ion-color-light);
+  padding-top: 1rem;
 }
 </style>

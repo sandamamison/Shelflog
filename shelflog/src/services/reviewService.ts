@@ -1,4 +1,4 @@
-import { collection, addDoc, serverTimestamp, type Timestamp, doc, updateDoc, deleteDoc } from 'firebase/firestore';
+import { collection, addDoc, serverTimestamp, type Timestamp, doc, updateDoc, deleteDoc, query, orderBy, getDocs, onSnapshot } from 'firebase/firestore';
 import { db } from './firebaseConfig';
 import type { CreateReviewInput, Review } from '../types/models';
 
@@ -77,4 +77,46 @@ export async function deleteReview(reviewId: string): Promise<void> {
     console.error("Erreur delete:", error);
     throw new Error("Impossible de supprimer la review.");
   }
+}
+
+export async function getReviews(mediaType?: MediaType): Promise<Review[]> {
+  try {
+    const reviewsRef = collection(db, 'reviews');
+
+    // Si on précise un type (movie, game...), on filtre
+    let q;
+    if (mediaType) {
+      q = query(reviewsRef, where('mediaType', '==', mediaType), orderBy('createdAt', 'desc'));
+    } else {
+      q = query(reviewsRef, orderBy('createdAt', 'desc'));
+    }
+
+    const snapshot = await getDocs(q);
+    return snapshot.docs.map(doc => ({
+      id: doc.id,
+      ...doc.data()
+    })) as Review[];
+
+  } catch (error) {
+    console.error("Erreur getReviews:", error);
+    return [];
+  }
+}
+
+
+export function listenToReviews(callback: (reviews: Review[]) => void) {
+  const reviewsRef = collection(db, 'reviews');
+  const q = query(reviewsRef, orderBy('createdAt', 'desc'));
+
+  // onSnapshot renvoie une fonction de "unsubscribe"
+  return onSnapshot(q, (snapshot) => {
+    const reviews = snapshot.docs.map(doc => ({
+      id: doc.id,
+      ...doc.data()
+    })) as Review[];
+
+    callback(reviews);
+  }, (error) => {
+    console.error("Erreur d'écoute Firestore:", error);
+  });
 }

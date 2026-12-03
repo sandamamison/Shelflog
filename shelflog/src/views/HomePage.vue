@@ -4,72 +4,65 @@
       <ion-toolbar>
         <ion-title>ShelfLog</ion-title>
         <ion-buttons slot="end">
-          <ion-button @click="goToNotifications">
-            <ion-icon :icon="notificationsOutline" />
-            <ion-badge v-if="unreadCount > 0" color="danger">{{ unreadCount }}</ion-badge>
+          <ion-button routerLink="/tabs/notifications">
+            <ion-icon slot="icon-only" :icon="notificationsOutline"></ion-icon>
           </ion-button>
         </ion-buttons>
       </ion-toolbar>
     </ion-header>
 
-    <ion-content :fullscreen="true">
-      <ion-header collapse="condense">
-        <ion-toolbar>
-          <ion-title size="large">ShelfLog</ion-title>
-        </ion-toolbar>
-      </ion-header>
+    <ion-content class="ion-padding">
+      <!-- Sélecteur de vue -->
+      <ion-segment v-model="currentTab" class="ion-margin-bottom">
+        <ion-segment-button value="public">Fil Public</ion-segment-button>
+        <ion-segment-button value="mine">Mes Logs</ion-segment-button>
+      </ion-segment>
 
-      <div class="home-content">
-        <!-- Section Catégories -->
-        <div class="section">
-          <h2>Explorer par catégorie</h2>
-          <div class="categories-grid">
-            <div class="category-card" @click="goToCategory('movie')">
-              <ion-icon :icon="filmOutline" />
-              <span>Films</span>
-            </div>
-            <div class="category-card" @click="goToCategory('game')">
-              <ion-icon :icon="gameControllerOutline" />
-              <span>Jeux</span>
-            </div>
-            <div class="category-card" @click="goToCategory('music')">
-              <ion-icon :icon="musicalNotesOutline" />
-              <span>Musique</span>
-            </div>
-            <div class="category-card" @click="goToCategory('book')">
-              <ion-icon :icon="bookOutline" />
-              <span>Livres</span>
-            </div>
-          </div>
+      <!-- Statistiques rapides -->
+      <ion-card class="stats-card ion-margin-bottom">
+        <ion-card-content class="ion-text-center">
+          <h2>{{ filteredReviews.length }}</h2>
+          <p>Reviews {{ currentTab === 'mine' ? 'publiées' : 'dans le fil' }}</p>
+        </ion-card-content>
+      </ion-card>
+
+      <!-- Boucle sur les catégories -->
+      <div v-for="category in categories" :key="category.type" class="category-section">
+        <div class="section-header">
+          <h3>{{ category.label }}</h3>
+          <ion-button fill="clear" size="small" @click="goToCategory(category.type)">
+            Voir tout
+          </ion-button>
         </div>
 
-        <!-- Section Reviews récentes -->
-        <div class="section">
-          <div class="section-header">
-            <h2>Reviews récentes</h2>
-            <ion-button fill="clear" size="small">Voir tout</ion-button>
-          </div>
-
-          <div v-if="loading" class="loading">
-            <ion-spinner />
-            <p>Chargement...</p>
-          </div>
-
-          <div v-else-if="reviews.length === 0" class="empty-state">
-            <ion-icon :icon="documentTextOutline" />
-            <p>Aucune review pour le moment</p>
-          </div>
-
-          <div v-else class="reviews-list">
-            <ReviewCard
-              v-for="review in reviews"
-              :key="review.id"
-              :review="review"
-              :current-user-id="currentUserId"
-              @click="goToReviewDetail"
-              @like="handleLike"
-              @comment="handleComment"
+        <div class="reviews-list">
+          <div
+            v-for="review in getReviewsByCategory(category.type)"
+            :key="review.id"
+            class="review-card"
+            @click="goToDetail(review.id)"
+          >
+            <img
+              v-if="review.photoUrls && review.photoUrls.length > 0"
+              :src="review.photoUrls[0]"
+              class="cover-img"
+              alt="cover"
             />
+            <div class="review-content">
+              <h4>{{ review.title }}</h4>
+              <p class="author">Par {{ review.authorName }}</p>
+              <div class="rating">
+                <ion-icon :icon="star" color="warning"></ion-icon>
+                {{ review.rating }}/10
+              </div>
+            </div>
+          </div>
+
+          <div
+            v-if="getReviewsByCategory(category.type).length === 0"
+            class="ion-padding ion-text-center empty-state"
+          >
+            <p>Aucune review pour le moment.</p>
           </div>
         </div>
       </div>
@@ -78,7 +71,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue';
+import { ref, onMounted, onUnmounted, computed } from 'vue';
 import { useRouter } from 'vue-router';
 import {
   IonPage,
@@ -89,141 +82,149 @@ import {
   IonButtons,
   IonButton,
   IonIcon,
-  IonBadge,
-  IonSpinner,
+  IonSegment,
+  IonSegmentButton,
+  IonCard,
+  IonCardContent,
 } from '@ionic/vue';
-import {
-  notificationsOutline,
-  filmOutline,
-  gameControllerOutline,
-  musicalNotesOutline,
-  bookOutline,
-  documentTextOutline,
-} from 'ionicons/icons';
-import ReviewCard from '../components/ReviewCard.vue';
-import { Review } from '../services/socialService';
+import { notificationsOutline, star } from 'ionicons/icons';
+import type { Review, MediaType } from '../types/models';
+import { listenToReviews } from '../services/reviewService';
+import { useAuth } from '../composables/useAuth';
 
 const router = useRouter();
+const { user } = useAuth();
 
-const currentUserId = ref<string>('');
-const reviews = ref<Review[]>([]);
-const loading = ref(true);
-const unreadCount = ref(0);
+const currentTab = ref<'public' | 'mine'>('public');
+const allReviews = ref<Review[]>([]);
 
-onMounted(async () => {
-  // TODO: Récupérer l'ID utilisateur depuis Firebase Auth
-  // currentUserId.value = await getCurrentUserId();
+const categories: { type: MediaType; label: string }[] = [
+  { type: 'movie', label: 'Films' },
+  { type: 'game', label: 'Jeux' },
+  { type: 'music', label: 'Musiques' },
+  { type: 'book', label: 'Livres' },
+];
 
-  // TODO: Charger les reviews depuis Firebase
-  // reviews.value = await reviewService.getRecentReviews();
-  loading.value = false;
+// ⏱️ Écoute temps réel
+let unsubscribeReviews: (() => void) | null = null;
 
-  // TODO: Charger le nombre de notifications non lues
-  // unreadCount.value = await notificationService.getUnreadCount(currentUserId.value);
+onMounted(() => {
+  unsubscribeReviews = listenToReviews((data) => {
+    allReviews.value = data;
+  });
 });
 
-const goToNotifications = () => {
-  router.push('/tabs/notifications');
+onUnmounted(() => {
+  if (unsubscribeReviews) {
+    unsubscribeReviews();
+    unsubscribeReviews = null;
+  }
+});
+
+// 🔍 Filtre Public vs Mes Logs
+const filteredReviews = computed(() => {
+  if (currentTab.value === 'mine' && user.value) {
+    return allReviews.value.filter((r) => r.authorId === user.value!.uid);
+  }
+  return allReviews.value;
+});
+
+// 📂 Filtre par catégorie (top 5)
+const getReviewsByCategory = (type: MediaType) => {
+  return filteredReviews.value.filter((r) => r.mediaType === type).slice(0, 5);
 };
 
-const goToCategory = (mediaType: string) => {
-  router.push(`/tabs/category/${mediaType}`);
+// 🧭 Navigation
+const goToDetail = (id: string) => {
+  router.push(`/tabs/review/${id}`);
 };
 
-const goToReviewDetail = (reviewId: string) => {
-  router.push(`/tabs/review/${reviewId}`);
-};
-
-const handleLike = async (reviewId: string, isLiked: boolean) => {
-  // TODO: Implémenter avec socialService
-  console.log('Like review:', reviewId, isLiked);
-};
-
-const handleComment = (reviewId: string) => {
-  goToReviewDetail(reviewId);
+const goToCategory = (type: MediaType) => {
+  router.push(`/tabs/category/${type}`);
 };
 </script>
 
 <style scoped>
-.home-content {
-  padding: 16px;
+.stats-card {
+  background: var(--ion-color-light);
+  border-radius: 8px;
 }
-
-.section {
-  margin-bottom: 32px;
+.stats-card h2 {
+  margin: 0;
+  font-size: 2rem;
+  color: var(--ion-color-primary);
 }
-
-.section h2 {
-  margin: 0 0 16px 0;
-  font-size: 20px;
-  font-weight: 600;
+.stats-card p {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--ion-color-medium);
 }
-
+.category-section {
+  margin-bottom: 1.5rem;
+}
 .section-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 16px;
+  margin-top: 1rem;
 }
-
-.categories-grid {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 12px;
+.section-header h3 {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: bold;
 }
-
-.category-card {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-  background: var(--ion-color-light);
-  border-radius: 12px;
-  cursor: pointer;
-  transition: transform 0.2s;
-}
-
-.category-card:active {
-  transform: scale(0.95);
-}
-
-.category-card ion-icon {
-  font-size: 32px;
-  color: var(--ion-color-primary);
-  margin-bottom: 8px;
-}
-
-.category-card span {
-  font-weight: 600;
-  color: var(--ion-color-dark);
-}
-
-.loading {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 32px;
-  color: var(--ion-color-medium);
-}
-
-.empty-state {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 32px;
-  color: var(--ion-color-medium);
-}
-
-.empty-state ion-icon {
-  font-size: 48px;
-  margin-bottom: 16px;
-}
-
 .reviews-list {
   display: flex;
   flex-direction: column;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+.review-card {
+  display: flex;
+  background: var(--ion-color-light);
+  border-radius: 8px;
+  overflow: hidden;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+  height: 100px;
+  cursor: pointer;
+  transition: transform 0.15s ease;
+}
+.review-card:hover {
+  transform: scale(1.01);
+}
+.cover-img {
+  width: 80px;
+  object-fit: cover;
+}
+.review-content {
+  padding: 0.5rem 1rem;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.review-content h4 {
+  margin: 0;
+  font-size: 1rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.author {
+  font-size: 0.8rem;
+  color: var(--ion-color-medium);
+  margin: 0.2rem 0;
+}
+.rating {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-weight: bold;
+  font-size: 0.9rem;
+  color: var(--ion-color-dark);
+}
+.empty-state {
+  font-size: 0.85rem;
+  color: var(--ion-color-medium);
 }
 </style>

@@ -2,11 +2,11 @@
   <ion-page>
     <ion-header>
       <ion-toolbar>
-        <ion-title>Nouvelle Review</ion-title>
+        <ion-title>{{ editId ? 'Modifier la Review' : 'Nouvelle Review' }}</ion-title>
         <ion-buttons slot="end">
           <ion-button @click="submitReview" :disabled="!isFormValid || isSubmitting">
             <ion-spinner v-if="isSubmitting" name="crescent" slot="start"></ion-spinner>
-            Publier
+            {{ editId ? 'Enregistrer' : 'Publier' }}
           </ion-button>
         </ion-buttons>
       </ion-toolbar>
@@ -14,7 +14,7 @@
 
     <ion-content class="ion-padding">
       <!-- 1. Catégorie -->
-      <ion-segment v-model="form.mediaType" @ionChange="resetForm" class="ion-margin-bottom">
+      <ion-segment v-model="form.mediaType" class="ion-margin-bottom">
         <ion-segment-button value="movie">Film</ion-segment-button>
         <ion-segment-button value="game">Jeu</ion-segment-button>
         <ion-segment-button value="music">Musique</ion-segment-button>
@@ -27,13 +27,23 @@
       <!-- 3. Informations principales -->
       <ion-list class="ion-margin-top">
         <ion-item>
-          <ion-input v-model="form.title" label="Titre *" label-placement="stacked" placeholder="Ex: Inception" required></ion-input>
+          <ion-input
+            v-model="form.title"
+            label="Titre *"
+            label-placement="stacked"
+            placeholder="Ex: Inception"
+            required
+          ></ion-input>
         </ion-item>
         <ion-item>
-          <ion-input v-model="form.creator" label="Créateur / Artiste (optionnel)" label-placement="stacked" placeholder="Ex: Christopher Nolan"></ion-input>
+          <ion-input
+            v-model="form.creator"
+            label="Créateur / Artiste (optionnel)"
+            label-placement="stacked"
+            placeholder="Ex: Christopher Nolan"
+          ></ion-input>
         </ion-item>
 
-        <!-- Statut -->
         <ion-item>
           <ion-select v-model="form.status" label="Statut" label-placement="stacked">
             <ion-select-option value="completed">Terminé</ion-select-option>
@@ -62,29 +72,32 @@
         :rows="6"
         auto-grow
       ></ion-textarea>
-
     </ion-content>
   </ion-page>
 </template>
 
 <script setup lang="ts">
-import { reactive, ref, computed } from 'vue';
-import { useRouter } from 'vue-router';
+import { reactive, ref, computed, onMounted } from 'vue';
+import { useRouter, useRoute } from 'vue-router';
 import {
   IonPage, IonHeader, IonToolbar, IonTitle, IonContent, IonButtons, IonButton,
   IonSegment, IonSegmentButton, IonList, IonItem, IonInput, IonSelect,
-  IonSelectOption, IonRange, IonIcon, IonTextarea, IonSpinner, toastController
+  IonSelectOption, IonRange, IonIcon, IonTextarea, IonSpinner, toastController,
 } from '@ionic/vue';
 import { star, starOutline } from 'ionicons/icons';
+import { doc, getDoc } from 'firebase/firestore';
 import PhotoUploader from '../components/PhotoUploader.vue';
-import { createReview } from '../services/reviewService';
+import { createReview, updateReview } from '../services/reviewService';
 import { useAuth } from '../composables/useAuth';
+import { db } from '../services/firebaseConfig';
 import type { CreateReviewInput, MediaType, ReviewStatus } from '../types/models';
 
 const router = useRouter();
+const route = useRoute();
 const { user } = useAuth();
 
 const isSubmitting = ref(false);
+const editId = ref<string | null>(null);
 
 // État du formulaire
 const form = reactive<CreateReviewInput>({
@@ -94,60 +107,72 @@ const form = reactive<CreateReviewInput>({
   status: 'completed' as ReviewStatus,
   rating: 5,
   reviewText: '',
-  photoUrls: []
+  photoUrls: [],
 });
 
-// Validation simple
-const isFormValid = computed(() => {
-  return form.title.trim().length > 0;
-});
+const isFormValid = computed(() => form.title.trim().length > 0);
 
-const resetForm = () => {
-  // (Optionnel) Réinitialiser certains champs si on change de catégorie
-};
+// 👇 Charge les données si on est en mode édition (?edit=ID dans l'URL)
+onMounted(async () => {
+  const id = route.query.edit as string | undefined;
+  if (!id) return;
+
+  editId.value = id;
+  try {
+    const snap = await getDoc(doc(db, 'reviews', id));
+    if (snap.exists()) {
+      const data = snap.data();
+      form.mediaType = data.mediaType;
+      form.title = data.title || '';
+      form.creator = data.creator || '';
+      form.status = data.status || 'completed';
+      form.rating = data.rating ?? 5;
+      form.reviewText = data.reviewText || '';
+      form.photoUrls = data.photoUrls || [];
+    } else {
+      console.error('Review introuvable pour édition');
+    }
+  } catch (err) {
+    console.error('Erreur chargement review édition:', err);
+  }
+});
 
 const submitReview = async () => {
   if (!isFormValid.value || !user.value) return;
 
   isSubmitting.value = true;
   try {
-    // On a besoin du pseudo de l'utilisateur (on le récupère depuis Auth ou Firestore)
-    // Pour l'instant on utilise l'email comme fallback si pas de displayName
-    const authorName = user.value.displayName || user.value.email?.split('@')[0] || 'Anonyme';
-
-    // Note : L'avatar sera géré plus tard, on met une chaîne vide pour l'instant
-    const authorAvatar = '';
-
-    await createReview(
-      user.value.uid,
-      authorName,
-      authorAvatar,
-      form
-    );
-
-    // Succès
-    const toast = await toastController.create({
-      message: 'Review publiée avec succès !',
-      duration: 2000,
-      color: 'success',
-      position: 'bottom'
-    });
-    await toast.present();
-
-    // Redirection vers le fil d'accueil
-    router.replace('/tabs/home');
-
+    if (editId.value) {
+      // ✏️ Mode édition
+      await updateReview(editId.value, form);
+      showToast('Review modifiée avec succès !', 'success');
+      router.replace(`/tabs/review/${editId.value}`);
+    } else {
+      // ✨ Mode création
+      const newId = await createReview(
+        user.value.uid,
+        user.value.displayName || 'Anonyme',
+        '',
+        form
+      );
+      showToast('Review publiée avec succès !', 'success');
+      router.replace(`/tabs/review/${newId}`);
+    }
   } catch (error: any) {
-    const toast = await toastController.create({
-      message: error.message || 'Erreur lors de la publication.',
-      duration: 3000,
-      color: 'danger',
-      position: 'bottom'
-    });
-    await toast.present();
+    showToast(error.message || 'Erreur lors de la publication.', 'danger');
   } finally {
     isSubmitting.value = false;
   }
+};
+
+const showToast = async (message: string, color: string) => {
+  const toast = await toastController.create({
+    message,
+    duration: 2000,
+    color,
+    position: 'bottom',
+  });
+  await toast.present();
 };
 </script>
 
