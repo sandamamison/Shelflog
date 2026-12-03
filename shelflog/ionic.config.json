@@ -1,0 +1,7 @@
+{
+  "name": "shelflog",
+  "integrations": {
+    "capacitor": {}
+  },
+  "type": "vue-vite"
+}
