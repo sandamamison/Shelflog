@@ -10,7 +10,9 @@ const routes: RouteRecordRaw[] = [
   },
   {
     path: '/login',
-    component: () => import('@/views/LoginPage.vue'),
+    name: 'login',
+    component: () => import('../views/LoginPage.vue'),
+    // meta.requiresAuth absent → route publique
   },
   {
     path: '/tabs/',
@@ -20,33 +22,47 @@ const routes: RouteRecordRaw[] = [
         path: '',
         redirect: '/tabs/home',
       },
-      // Dev 2: Feed & Social
       {
         path: 'home',
-        component: () => import('@/views/HomePage.vue'),
+        name: 'home',
+        component: () => import('../views/HomePage.vue'),
+        meta: { requiresAuth: true },
       },
       {
         path: 'category/:mediaType',
-        component: () => import('@/views/CategoryPage.vue'),
+        name: 'category',
+        component: () => import('../views/CategoryPage.vue'),
+        meta: { requiresAuth: true },
       },
       {
-        path: 'review/:id',
-        component: () => import('@/views/ReviewDetailPage.vue'),
+        path: 'create',
+        name: 'create',
+        component: () => import('../views/CreateReviewPage.vue'),
+        meta: { requiresAuth: true },
       },
       {
         path: 'notifications',
-        component: () => import('@/views/NotificationsPage.vue'),
-      },
-      // Dev 1: Auth & Creation (placeholders pour éviter les conflits)
-      {
-        path: 'create',
-        component: () => import('@/views/CreateReviewPage.vue'),
+        name: 'notifications',
+        component: () => import('../views/NotificationsPage.vue'),
+        meta: { requiresAuth: true },
       },
       {
-        path: 'profile',
-        component: () => import('@/views/ProfilePage.vue'),
+        path: 'profile/:uid?',
+        name: 'profile',
+        component: () => import('../views/ProfilePage.vue'),
+        meta: { requiresAuth: true },
+      },
+      {
+        path: 'review/:id',
+        name: 'review-detail',
+        component: () => import('../views/ReviewDetailPage.vue'),
+        meta: { requiresAuth: true },
       },
     ],
+  },
+  {
+    path: '/:pathMatch(.*)*',
+    redirect: '/tabs/home',
   },
 ];
 
@@ -54,5 +70,8 @@ const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes,
 });
+
+// ⚠️ Le navigation guard est ajouté à l'étape 5 (ne pas le mettre maintenant,
+// useAuth n'existe pas encore). On le branchera ici plus tard.
 
 export default router;
