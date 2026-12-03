@@ -1,6 +1,6 @@
 import { createRouter, createWebHistory } from '@ionic/vue-router';
 import type { RouteRecordRaw } from 'vue-router';
-
+import { useAuth } from '../composables/useAuth';
 import TabsPage from '../views/TabsPage.vue';
 
 const routes: RouteRecordRaw[] = [
@@ -71,7 +71,20 @@ const router = createRouter({
   routes,
 });
 
-// ⚠️ Le navigation guard est ajouté à l'étape 5 (ne pas le mettre maintenant,
-// useAuth n'existe pas encore). On le branchera ici plus tard.
+router.beforeEach((to) => {
+  const { user, isLoading } = useAuth();
 
+  // On attend que Firebase ait vérifié si on est connecté
+  if (isLoading.value) return true;
+
+  const requiresAuth = to.matched.some(record => record.meta.requiresAuth);
+
+  if (requiresAuth && !user.value) {
+    // Pas connecté -> Login
+    return '/login';
+  } else if (to.path === '/login' && user.value) {
+    // Déjà connecté -> Home
+    return '/tabs/home';
+  }
+});
 export default router;
