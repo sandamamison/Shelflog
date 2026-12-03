@@ -1,8 +1,9 @@
 import { createRouter, createWebHistory } from '@ionic/vue-router';
-import { RouteRecordRaw } from 'vue-router';
+import type { RouteRecordRaw } from 'vue-router';
+
 import TabsPage from '../views/TabsPage.vue';
 
-const routes: Array<RouteRecordRaw> = [
+const routes: RouteRecordRaw[] = [
   {
     path: '/',
     redirect: '/tabs/home',
@@ -28,7 +29,7 @@ const routes: Array<RouteRecordRaw> = [
         meta: { requiresAuth: true },
       },
       {
-        path: 'category/:type',
+        path: 'category/:mediaType',
         name: 'category',
         component: () => import('../views/CategoryPage.vue'),
         meta: { requiresAuth: true },
@@ -46,7 +47,7 @@ const routes: Array<RouteRecordRaw> = [
         meta: { requiresAuth: true },
       },
       {
-        path: 'profile/:uid',
+        path: 'profile/:uid?',
         name: 'profile',
         component: () => import('../views/ProfilePage.vue'),
         meta: { requiresAuth: true },
@@ -59,7 +60,6 @@ const routes: Array<RouteRecordRaw> = [
       },
     ],
   },
-  // Fallback : toute route inconnue → home
   {
     path: '/:pathMatch(.*)*',
     redirect: '/tabs/home',
