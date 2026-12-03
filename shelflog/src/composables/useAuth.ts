@@ -33,28 +33,31 @@ const userProfile = ref<UserProfile | null>(null);
   }
   };
 
-  const register = async (email: string, password: string, displayName: string) => {
-  try {
-  // 1. Créer le compte dans Firebase Auth
-  const userCredential = await createUserWithEmailAndPassword(auth, email, password);
-  const newUser = userCredential.user;
+    const register = async (email: string, password: string, displayName: string) => {
+      try {
+        // 1. Créer le compte dans Firebase Auth
+        const userCredential = await createUserWithEmailAndPassword(auth, email, password);
+        const newUser = userCredential.user;
 
-  // 2. Créer le document dans Firestore (collection "users")
-  const profileData: UserProfile = {
-  uid: newUser.uid,
-  displayName: displayName,
-  email: email,
-  avatarUrl: '',
-  bio: '',
-  createdAt: serverTimestamp() as any // Firestore Timestamp
-  };
+        // 2. Créer le document dans Firestore (collection "users")
+        const profileData: UserProfile = {
+          uid: newUser.uid,
+          displayName: displayName,
+          email: email,
+          avatarUrl: '',
+          bio: '',
+          createdAt: serverTimestamp() as any
+        };
 
-  await setDoc(doc(db, 'users', newUser.uid), profileData);
+        await setDoc(doc(db, 'users', newUser.uid), profileData);
 
-  } catch (error: any) {
-  throw new Error(traduireErreurFirebase(error.code));
-  }
-  };
+      } catch (error: any) {
+        // 🔍 AJOUT IMPORTANT : Affiche l'erreur technique exacte dans la console F12 !
+        console.error("Erreur détaillée de l'inscription :", error);
+
+        throw new Error(traduireErreurFirebase(error.code) + " (Détails dans la console)");
+      }
+    };
 
   const logout = async () => {
   await signOut(auth);

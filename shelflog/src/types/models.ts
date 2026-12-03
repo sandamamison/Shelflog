@@ -4,12 +4,10 @@ import type { Timestamp } from 'firebase/firestore';
 // Constantes partagées (source de vérité unique)
 // ─────────────────────────────────────────────
 
-export const MEDIA_TYPES = ['movie', 'game', 'music', 'book'] as const;
-export type MediaType = typeof MEDIA_TYPES[number];
+export type MediaType = 'movie' | 'game' | 'music' | 'book';
 // → 'movie' | 'game' | 'music' | 'book'
 
-export const REVIEW_STATUSES = ['completed', 'in_progress', 'todo', 'dropped'] as const;
-export type ReviewStatus = typeof REVIEW_STATUSES[number];
+export type ReviewStatus = 'completed' | 'in_progress' | 'todo' | 'dropped';
 // → 'completed' | 'in_progress' | 'todo' | 'dropped'
 
 export const NOTIFICATION_TYPES = ['like', 'comment'] as const;
@@ -55,10 +53,15 @@ export interface Review {
 }
 
 /** Payload pour createReview : tout sauf ce que le service calcule lui-même. */
-export type CreateReviewInput = Omit<
-  Review,
-  'id' | 'likesCount' | 'commentsCount' | 'createdAt' | 'updatedAt' | 'authorId' | 'authorName' | 'authorAvatar'
->;
+export interface CreateReviewInput {
+  mediaType: MediaType;
+  title: string;
+  creator: string;
+  status: ReviewStatus;
+  rating: number;
+  reviewText: string;
+  photoUrls: string[];
+}
 
 // ─────────────────────────────────────────────
 // Likes (sous-collection reviews/{id}/likes/{userId})
